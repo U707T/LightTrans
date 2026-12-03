@@ -47,6 +47,8 @@ public class MainActivity extends Activity {
     /** 测试请求的序号：连点「测试」时只认最后一次，旧流的回调直接丢弃。 */
     private int testSeq = 0;
     private TranslateClient.Cancel testCancel;
+    /** 「拉取模型」请求：页面销毁/重新拉取时要能取消，回调也要先判 Activity 是否还活着。 */
+    private TranslateClient.Cancel modelsCancel;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -139,6 +141,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (testCancel != null) testCancel.cancel();
+        if (modelsCancel != null) {
+            modelsCancel.cancel();
+            modelsCancel = null;
+        }
         super.onDestroy();
     }
 
@@ -389,9 +395,14 @@ public class MainActivity extends Activity {
                 }
                 btnFetch.setEnabled(false);
                 btnFetch.setText("拉取中…");
-                TranslateClient.listModelsAsync(probe, TranslateClient.TIMEOUT_SEC, new TranslateClient.ModelsCallback() {
+                if (modelsCancel != null) modelsCancel.cancel();
+                modelsCancel = TranslateClient.listModelsAsync(probe, TranslateClient.TIMEOUT_SEC, new TranslateClient.ModelsCallback() {
                     @Override
                     public void onDone(final List<String> models, final String error) {
+                        // 回调在 MAIN 线程，但页面可能已经销毁（旋转屏 / 返回退出设置页）。
+                        // 旧实现直接碰控件并 new AlertDialog：Activity 已 finishing 时
+                        // 会抛 BadTokenException 把整个 App 打崩。
+                        if (isFinishing() || isDestroyed()) return;
                         btnFetch.setEnabled(true);
                         btnFetch.setText("拉取模型");
                         if (error != null) {

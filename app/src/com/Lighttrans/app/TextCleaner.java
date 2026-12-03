@@ -89,12 +89,36 @@ final class TextCleaner {
      * 判断某一段是不是“任务分析”而不是译文。
      *
      * 最硬的信号：这一段把原文原样引用了一遍（模型思考时爱复述原文），
-     * 真正的译文不会整段包含原文。其次是"我无法/若需/作为 AI"这类口吻。
+     * 真正的译文不会整段包含原文。其次是"我无法/作为 AI"这类口吻。
+     *
+     * 注意：弱口吻（"如需我 / 请提供更多 / 请提供具体"）单独出现时**不足以**判成分析 ——
+     * 它们同时也是正常译文的开头（"If you need me…" → "如需我…"）。
+     * 弱口吻只有在同段还提到「原文/来源/核查/译文」时才剔除，宁可留着也不误删译文。
      */
     private static boolean isMetaParagraph(String p, String src) {
         String key = normalize(src);
         if (key.length() >= 8 && normalize(p).indexOf(key) >= 0) return true;
-        return startsWithMeta(p);
+        return startsWithMeta(p) && (isStrongMeta(p) || mentionsOriginal(p));
+    }
+
+    /** 出现就基本可以确定是模型在“说话”，而不是在译文。 */
+    private static final String[] STRONG_META = {
+            "我无法确认", "我无法核实", "我无法判断", "我无法查看", "我无法访问",
+            "作为 ai", "作为一个 ai", "我是一个人工智能", "我是一个语言模型"
+    };
+
+    private static boolean isStrongMeta(String t) {
+        String low = t.toLowerCase();
+        for (int i = 0; i < STRONG_META.length; i++) {
+            if (low.startsWith(STRONG_META[i])) return true;
+        }
+        return false;
+    }
+
+    /** 同段提到这些词，说明它在讨论「怎么翻/原话是什么」，而不是在给译文。 */
+    private static boolean mentionsOriginal(String t) {
+        return t.indexOf("原文") >= 0 || t.indexOf("来源") >= 0
+                || t.indexOf("核查") >= 0 || t.indexOf("译文") >= 0;
     }
 
     /** 只保留字母/数字/汉字，忽略空白与标点，便于判断“这段是不是引用了原文”。 */

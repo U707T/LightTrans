@@ -371,7 +371,10 @@ public class ProcessTextActivity extends Activity {
 
         if (targets == null || targets.size() <= 1) {
             // ---------------- 单引擎（流式打字机） ----------------
-            final Engine e = (targets != null && targets.size() == 1) ? targets.get(0) : cur;
+            // 对比模式只剩 1 个引擎时，不要再悄悄用它替换上方选中的引擎：
+            // 否则卡片下拉选的是 A、实际请求发到 B，切风格/思考参数都像没反应。
+            // 一律以引擎下拉框当前选中项为准。
+            final Engine e = cur;
             boxResults.setVisibility(View.GONE);
             boxResults.removeAllViews();
             tvDst.setVisibility(View.VISIBLE);
