@@ -22,12 +22,15 @@ if [ "${1:-}" = "test" ]; then
     app/src/com/Lighttrans/app/SseParser.java \
     app/src/com/Lighttrans/app/Prompts.java \
     app/src/com/Lighttrans/app/TextCleaner.java \
+    app/src/com/Lighttrans/app/NetRules.java \
     test/com/Lighttrans/app/SseParserTest.java \
     test/com/Lighttrans/app/PromptsTest.java \
-    test/com/Lighttrans/app/TextCleanerTest.java
+    test/com/Lighttrans/app/TextCleanerTest.java \
+    test/com/Lighttrans/app/NetRulesTest.java
   java -cp "$OUT/test" com.Lighttrans.app.SseParserTest
   java -cp "$OUT/test" com.Lighttrans.app.PromptsTest
   java -cp "$OUT/test" com.Lighttrans.app.TextCleanerTest
+  java -cp "$OUT/test" com.Lighttrans.app.NetRulesTest
   exit 0
 fi
 

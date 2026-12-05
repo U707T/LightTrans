@@ -542,6 +542,7 @@ public class MainActivity extends Activity {
         final StringBuilder tb = new StringBuilder();
         final long[] last = {0};
         final boolean[] thinking = {false};
+        final boolean[] truncated = {false};
         final long start = System.currentTimeMillis();
         final TranslateClient.StreamCallback sink = new TranslateClient.StreamCallback() {
             @Override
@@ -564,6 +565,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onIncomplete() {
+                if (seq != testSeq) return;
+                truncated[0] = true;
+            }
+
+            @Override
             public void onDone(String full, String error) {
                 if (seq != testSeq) return;
                 btnTest.setEnabled(true);
@@ -576,9 +583,10 @@ public class MainActivity extends Activity {
                             + (tb.length() > 0 ? "\n（部分输出）\n" + tb : ""));
                 } else {
                     if (tb.length() == 0 && full != null) tb.append(full);
-                    tvTest.setTextColor(getColor(R.color.text_main));
+                    tvTest.setTextColor(getColor(truncated[0] ? R.color.warning : R.color.text_main));
                     tvTest.setText(head(e, withModel, System.currentTimeMillis() - start)
-                            + TextCleaner.clean(tb.toString(), text));
+                            + TextCleaner.clean(tb.toString(), text)
+                            + (truncated[0] ? "\n⚠ 输出可能被模型上限截断，建议分段翻译" : ""));
                 }
             }
         };
@@ -590,6 +598,11 @@ public class MainActivity extends Activity {
                         @Override
                         public void onDone(String out, String err) {
                             sink.onDone(out, err);
+                        }
+
+                        @Override
+                        public void onIncomplete() {
+                            sink.onIncomplete();
                         }
                     });
         }

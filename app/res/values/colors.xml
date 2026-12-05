@@ -16,4 +16,6 @@
     <color name="text_hint">#6B7280</color>
     <color name="divider">#14000000</color>
     <color name="danger">#CC3B33</color>
+    <!-- 警示（输出被模型上限截断等“可用但不完整”状态）：比 danger 弱，比普通提示醒目 -->
+    <color name="warning">#B45309</color>
 </resources>

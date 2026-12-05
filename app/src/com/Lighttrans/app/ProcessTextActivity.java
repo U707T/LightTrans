@@ -343,6 +343,11 @@ public class ProcessTextActivity extends Activity {
                         public void onDone(String text, String error) {
                             sink.onDone(text, error);
                         }
+
+                        @Override
+                        public void onIncomplete() {
+                            sink.onIncomplete();
+                        }
                     });
         }
         running.add(c);
@@ -471,6 +476,8 @@ public class ProcessTextActivity extends Activity {
         final long start = System.currentTimeMillis();
         /** 本次请求开始时这个引擎还“认”思考参数；只有它被服务商拒成 false 才值得落盘。 */
         final boolean thinkOkAtStart;
+        /** 服务端明确说输出被 token 上限截断（finish_reason=length / stop_reason=max_tokens 等）。 */
+        boolean truncated;
         final StringBuilder ans = new StringBuilder();
         final StringBuilder rea = new StringBuilder();
         private long lastFlush = 0;
@@ -510,6 +517,11 @@ public class ProcessTextActivity extends Activity {
             }
             render(true);
             onFinish(error);
+        }
+
+        @Override
+        public final void onIncomplete() {
+            truncated = true;
         }
 
         private void maybeFlush(boolean force) {
@@ -558,9 +570,10 @@ public class ProcessTextActivity extends Activity {
                     result = "";
                 }
             } else {
-                tvStatus.setTextColor(getColor(R.color.text_hint));
+                tvStatus.setTextColor(getColor(truncated ? R.color.warning : R.color.text_hint));
                 tvStatus.setText(eng.name + " · " + secs(System.currentTimeMillis() - start)
-                        + " · " + langText() + longNote());
+                        + " · " + langText() + longNote()
+                        + (truncated ? " · ⚠ 输出可能被模型上限截断，建议分段翻译" : ""));
             }
         }
     }
@@ -601,6 +614,10 @@ public class ProcessTextActivity extends Activity {
             if (error != null) {
                 body.setTextColor(getColor(R.color.danger));
                 body.setText(ans.length() > 0 ? ans.toString() + "\n（失败： " + error + "）" : "失败： " + error);
+            } else if (truncated) {
+                // 结果可用但可能被截断：块内也标出来，避免复制走半截译文还以为完整
+                body.setTextColor(getColor(R.color.warning));
+                body.setText(ans.toString() + "\n⚠ 输出可能被模型上限截断，建议分段翻译");
             }
             tvStatus.setTextColor(getColor(R.color.text_hint));
             tvStatus.setText(batch.total + " 个引擎 · 已完成 " + batch.done + "/" + batch.total

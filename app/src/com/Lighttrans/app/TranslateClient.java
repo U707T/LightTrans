@@ -46,6 +46,8 @@ public class TranslateClient {
     public static final class Cancel {
         private volatile boolean cancelled;
         private volatile HttpURLConnection conn;
+        /** 本次输出是否被模型/服务商的输出上限截断（finish_reason=length 等）。 */
+        private volatile boolean truncated;
 
         public void cancel() {
             cancelled = true;
@@ -76,10 +78,22 @@ public class TranslateClient {
         void detach(HttpURLConnection c) {
             if (conn == c) conn = null;
         }
+
+        private void markTruncated() {
+            truncated = true;
+        }
+
+        private boolean isTruncated() {
+            return truncated;
+        }
     }
 
     public interface Callback {
         void onDone(String text, String error);
+
+        /** 结果可用、但可能被模型输出上限截断时，在 onDone 之前回调一次（默认忽略）。 */
+        default void onIncomplete() {
+        }
     }
 
     /** 流式回调（都在主线程调用）：onDelta/onReasoning 可能多次，最后 onDone 收尾。 */
@@ -89,6 +103,10 @@ public class TranslateClient {
         void onReasoning(String delta);
 
         void onDone(String fullText, String error);
+
+        /** 同 {@link Callback#onIncomplete()}。 */
+        default void onIncomplete() {
+        }
     }
 
     public interface ModelsCallback {
@@ -135,9 +153,11 @@ public class TranslateClient {
                 if (err == null && (out == null || out.length() == 0)) err = "引擎返回了空结果";
                 final String fOut = out == null ? "" : out;
                 final String fErr = err;
+                final boolean fIncomplete = cancel.isTruncated();
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (fIncomplete) cb.onIncomplete();
                         cb.onDone(fOut, fErr);
                     }
                 });
@@ -183,9 +203,11 @@ public class TranslateClient {
                         if (cancel.isCancelled()) return;
                         if (out != null && out.length() > 0) {
                             final String ff = out;
+                            final boolean fIncomplete = cancel.isTruncated();
                             MAIN.post(new Runnable() {
                                 @Override
                                 public void run() {
+                                    if (fIncomplete) cb.onIncomplete();
                                     cb.onDone(ff, null);
                                 }
                             });
@@ -199,9 +221,11 @@ public class TranslateClient {
                 if (cancel.isCancelled()) return;
                 final String fOut = full.toString();
                 final String fErr = err;
+                final boolean fIncomplete = cancel.isTruncated();
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (fIncomplete) cb.onIncomplete();
                         cb.onDone(fOut, fErr);
                     }
                 });
@@ -278,6 +302,11 @@ public class TranslateClient {
         return useThink(e) ? e.think : Engine.THINK_AUTO;
     }
 
+    /** 标记本次请求的输出被截断；没有取消句柄时忽略。 */
+    private static void markTruncated(Cancel cancel) {
+        if (cancel != null) cancel.markTruncated();
+    }
+
     /** 这次失败值不值得“去掉思考参数再试一次”。 */
     private static boolean canRetryThink(Engine e, boolean anthropicStyle) {
         if (!e.thinkParamOk) return false;
@@ -310,6 +339,8 @@ public class TranslateClient {
         }
         JSONObject c0 = choices.optJSONObject(0);
         JSONObject msg = c0 == null ? null : c0.optJSONObject("message");
+        // finish_reason=length：输出被服务端/模型上限截断，别把半截译文当成功
+        if (c0 != null && NetRules.isTruncated(c0.optString("finish_reason", ""))) markTruncated(cancel);
         return TextCleaner.clean(contentOf(msg), text);
     }
 
@@ -388,6 +419,8 @@ public class TranslateClient {
                 }
             }
         }
+        // stop_reason=max_tokens：输出被截断
+        if (NetRules.isTruncated(resp.optString("stop_reason", ""))) markTruncated(cancel);
         return TextCleaner.clean(sb.toString(), text);
     }
 
@@ -401,12 +434,15 @@ public class TranslateClient {
         body.put("stream", stream);
         if (think == Engine.THINK_ON) {
             // 开启思考：max_tokens 必须大于预算；温度不能改（不传）
+            // 4096 是 Claude 3 全系（含输出上限只有 4096 的旧模型）都接受的安全值；
+            // 再往上（8192）会被部分模型以 400 拒绝，所以这里保守提高，截断另有提示。
             body.put("max_tokens", 4096);
             JSONObject th = thinkObj("enabled");
             th.put("budget_tokens", 2048);
             body.put("thinking", th);
         } else {
-            body.put("max_tokens", 2048);
+            // 原来是 2048，长选区很容易被截断；4096 对旧模型也安全
+            body.put("max_tokens", 4096);
             body.put("temperature", 0.2);
         }
         return body;
@@ -420,7 +456,7 @@ public class TranslateClient {
                 return geminiBody(e, prompt, text, think);
             }
         });
-        return TextCleaner.clean(geminiText(resp), text);
+        return TextCleaner.clean(geminiText(resp, cancel), text);
     }
 
     private static JSONObject geminiBody(Engine e, String prompt, String text, int think) throws Exception {
@@ -459,8 +495,8 @@ public class TranslateClient {
         return body;
     }
 
-    /** 非流式 Gemini：把 thought 分片丢掉，只拼正式译文。 */
-    private static String geminiText(JSONObject resp) throws Exception {
+    /** 非流式 Gemini：把 thought 分片丢掉，只拼正式译文；finishReason=MAX_TOKENS 时标记截断。 */
+    private static String geminiText(JSONObject resp, Cancel cancel) throws Exception {
         JSONArray cands = resp.optJSONArray("candidates");
         if (cands == null || cands.length() == 0) {
             throw new Exception("响应里没有 candidates： " + HttpTransport.clip(resp.toString(), 200));
@@ -468,6 +504,7 @@ public class TranslateClient {
         JSONObject c0 = cands.optJSONObject(0);
         StringBuilder sb = new StringBuilder();
         if (c0 != null) {
+            if (NetRules.isTruncated(c0.optString("finishReason", ""))) markTruncated(cancel);
             JSONObject content = c0.optJSONObject("content");
             if (content != null) {
                 JSONArray ps = content.optJSONArray("parts");
@@ -528,7 +565,10 @@ public class TranslateClient {
                     JSONArray ch = j.optJSONArray("choices");
                     if (ch == null || ch.length() == 0) return;
                     JSONObject c0 = ch.optJSONObject(0);
-                    JSONObject delta = c0 == null ? null : c0.optJSONObject("delta");
+                    if (c0 == null) return;
+                    // 最后一个 chunk 才带 finish_reason；=length 表示输出被上限截断
+                    if (NetRules.isTruncated(c0.optString("finish_reason", ""))) markTruncated(cancel);
+                    JSONObject delta = c0.optJSONObject("delta");
                     if (delta == null) return;
                     Object c = delta.opt("content");
                     if (c instanceof String) sink.onDelta((String) c);
@@ -578,6 +618,14 @@ public class TranslateClient {
                         JSONObject err = j.optJSONObject("error");
                         throw new StreamError(err == null ? "服务端返回错误" : err.optString("message", "服务端返回错误"));
                     }
+                    if ("message_delta".equals(type)) {
+                        // Anthropic 的 stop_reason 在 message_delta.delta 里（可能为 max_tokens）
+                        JSONObject md = j.optJSONObject("delta");
+                        if (md != null && NetRules.isTruncated(md.optString("stop_reason", ""))) {
+                            markTruncated(cancel);
+                        }
+                        return;
+                    }
                     if (!"content_block_delta".equals(type)) return;
                     JSONObject dd = j.optJSONObject("delta");
                     if (dd == null) return;
@@ -622,6 +670,8 @@ public class TranslateClient {
                     JSONArray cands = j.optJSONArray("candidates");
                     if (cands == null || cands.length() == 0) return;
                     JSONObject c0 = cands.optJSONObject(0);
+                    // 流式 chunk 的 candidates[0].finishReason 也可能出现 MAX_TOKENS
+                    if (c0 != null && NetRules.isTruncated(c0.optString("finishReason", ""))) markTruncated(cancel);
                     JSONObject content = c0 == null ? null : c0.optJSONObject("content");
                     JSONArray ps = content == null ? null : content.optJSONArray("parts");
                     if (ps == null) return;
