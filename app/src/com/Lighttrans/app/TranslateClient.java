@@ -775,7 +775,7 @@ public class TranslateClient {
         try {
             return HttpTransport.postJson(url, body.build(bodyThink(e)), h, timeoutSec, cancel);
         } catch (HttpTransport.HttpError he) {
-            if (!canRetryThink(e, anthropicStyle) || !isParamError(he.code, he.raw)) throw he;
+            if (!canRetryThink(e, anthropicStyle) || !NetRules.isThinkParamError(he.code, he.raw)) throw he;
             e.thinkParamOk = false;
             return HttpTransport.postJson(url, body.build(Engine.THINK_AUTO), h, timeoutSec, cancel);
         }
@@ -788,26 +788,10 @@ public class TranslateClient {
         try {
             return HttpTransport.openPost(url, body.build(bodyThink(e)), h, timeoutSec, true, cancel);
         } catch (HttpTransport.HttpError he) {
-            if (!canRetryThink(e, anthropicStyle) || !isParamError(he.code, he.raw)) throw he;
+            if (!canRetryThink(e, anthropicStyle) || !NetRules.isThinkParamError(he.code, he.raw)) throw he;
             e.thinkParamOk = false;
             return HttpTransport.openPost(url, body.build(Engine.THINK_AUTO), h, timeoutSec, true, cancel);
         }
-    }
-
-    /** 400/422 且报错信息看着像“不认识这个参数”时返回 true（用于去掉思考参数重试）。 */
-    private static boolean isParamError(int code, String raw) {
-        if ((code != 400 && code != 422) || raw == null) return false;
-        String s = raw.toLowerCase();
-        String[] keys = {
-                "unrecognized", "unknown parameter", "unknown argument", "unknown field",
-                "unsupported parameter", "unsupported field", "invalid parameter", "extra inputs",
-                "extra_forbidden", "未知参数", "不支持的参数", "参数错误", "参数不合法",
-                "不支持该参数", "多余的参数"
-        };
-        for (int i = 0; i < keys.length; i++) {
-            if (s.contains(keys[i])) return true;
-        }
-        return false;
     }
 
     public static String friendly(Throwable t) {

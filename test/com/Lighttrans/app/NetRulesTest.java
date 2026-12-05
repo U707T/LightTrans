@@ -21,6 +21,26 @@ public final class NetRulesTest {
         check("空字符串", NetRules.isTruncated(""), false);
         check("null", NetRules.isTruncated(null), false);
 
+        // 思考参数降级识别：Gemini / Anthropic 的典型 400 文案必须命中
+        check("Gemini Unknown name", NetRules.isThinkParamError(400,
+                "{\"error\":{\"code\":400,\"message\":\"Invalid JSON payload received. "
+                        + "Unknown name \\\"thinkingConfig\\\" at 'generation_config': Cannot find field.\"}}"), true);
+        check("Gemini Invalid value at", NetRules.isThinkParamError(400,
+                "Invalid value at 'generation_config.thinking_config.thinking_budget' "
+                        + "(type.googleapis.com/google.protobuf.Int32Value), 0"), true);
+        check("Anthropic not supported for this model", NetRules.isThinkParamError(400,
+                "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\","
+                        + "\"message\":\"thinking is not supported for this model\"}}"), true);
+        check("OpenAI unsupported parameter", NetRules.isThinkParamError(400,
+                "Unsupported parameter: 'thinking' is not supported with this model."), true);
+        check("中文 未知参数", NetRules.isThinkParamError(422, "请求参数错误：未知参数 enable_thinking"), true);
+
+        // 不能滥判：非 400/422、或与参数无关的报错不动（否则会白掉一次重试并永久跳过参数）
+        check("500 不降级", NetRules.isThinkParamError(500, "Unsupported parameter: 'thinking'"), false);
+        check("401 不降级", NetRules.isThinkParamError(401, "invalid api key"), false);
+        check("400 但不像参数错误", NetRules.isThinkParamError(400, "context length exceeded"), false);
+        check("null raw", NetRules.isThinkParamError(400, null), false);
+
         System.out.println();
         System.out.println(failed == 0
                 ? "全部通过：" + passed + " 项"
