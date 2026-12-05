@@ -396,10 +396,10 @@ public class MainActivity extends Activity {
                 modelsCancel = TranslateClient.listModelsAsync(probe, TranslateClient.TIMEOUT_SEC, new TranslateClient.ModelsCallback() {
                     @Override
                     public void onDone(final List<String> models, final String error) {
-                        // 回调在 MAIN 线程，但页面可能已经销毁（旋转屏 / 返回退出设置页）。
-                        // 旧实现直接碰控件并 new AlertDialog：Activity 已 finishing 时
-                        // 会抛 BadTokenException 把整个 App 打崩。
-                        if (isFinishing() || isDestroyed()) return;
+                        // 回调在 MAIN 线程，但页面/弹窗可能已经销毁或关闭（旋转屏 / 返回退出设置页 /
+                        // 点「取消」关掉编辑弹窗）。旧实现直接碰控件并 new AlertDialog：Activity 已
+                        // finishing 时会抛 BadTokenException；弹窗已关闭时则把选择写进离屏 EditText。
+                        if (isFinishing() || isDestroyed() || !btnFetch.isAttachedToWindow()) return;
                         btnFetch.setEnabled(true);
                         btnFetch.setText("拉取模型");
                         if (error != null) {
@@ -426,7 +426,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        new AlertDialog.Builder(this)
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(e.id.length() == 0 ? "添加引擎" : "编辑引擎")
                 .setView(v)
                 .setPositiveButton("保存", new DialogInterface.OnClickListener() {
@@ -465,7 +465,19 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        // 弹窗被「取消/保存」关掉后，还没回来的「拉取模型」请求要一并取消；
+        // 否则回调仍会在设置页弹「选择模型」，选中后写进已经脱离窗口的 EditText（选择静默丢失）。
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (modelsCancel != null) {
+                    modelsCancel.cancel();
+                    modelsCancel = null;
+                }
+            }
+        });
+        dlg.show();
     }
 
     private void confirmDelete(final Engine e) {
