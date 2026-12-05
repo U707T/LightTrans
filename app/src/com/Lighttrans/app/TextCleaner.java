@@ -20,12 +20,27 @@ final class TextCleaner {
             "ok", "ok.", "ok!", "sure", "sure.", "sure!"
     };
 
-    /** 以冒号结尾的第一行，还得含这些词才判定为开场白（避免误伤正常译文） */
-    private static final String[] MARKERS = {
-            "翻译", "译文", "以下", "下面", "here", "translation", "translated"
+    /**
+     * 开场白第一行的开头词。
+     *
+     * 只认这些“明确的翻译开场白”前缀，还必须同时提到“翻译/译文/translat”：
+     * 正常译文的第一行也常常以冒号结尾（“以下是步骤：”“Here are the steps:”），
+     * 以前按「冒号 + 任意 marker 子串」判会整行删掉，导致译文静默缺行。
+     */
+    private static final String[] PREAMBLE_HEADS = {
+            "以下是", "以下为", "下面是", "下面为", "如下是", "以下内容", "下面内容",
+            "翻译如下", "译文如下", "翻译结果", "英文翻译", "中文翻译",
+            "here is", "here's", "here are", "below is", "below are", "the following is",
+            "the translation", "translation", "translated text", "translated version"
     };
 
-    /** 结尾说明行 */
+    /** 客套话引导词（“好的，以下是翻译：”）：先剥掉它，再看真正的开头。 */
+    private static final String[] LEAD_INS = {
+            "好的，", "好的,", "好的：", "好的:", "当然，", "当然,", "可以，", "可以,",
+            "没问题，", "没问题,", "ok，", "ok,", "ok ", "sure，", "sure,", "sure ", "嗯，"
+    };
+
+    /** 结尾说明行（行级） */
     private static final String[] TAIL_MARKS = {
             "（注", "(注", "注：", "注:", "ps:", "p.s.", "note:", "希望", "如需", "以上为", "以上是"
     };
@@ -34,6 +49,11 @@ final class TextCleaner {
     }
 
     static String clean(String s) {
+        return cleanInternal(s, null);
+    }
+
+    /** 主清洗流程；source 只用于判断“结尾那一行是不是模型多出来的”（拿不到原文时宁可不删）。 */
+    private static String cleanInternal(String s, String source) {
         if (s == null) return "";
         s = s.replaceAll("(?s)<(think|thinking|reasoning)>.*?</\\1>", "");
         s = stripFence(s.trim());
@@ -41,7 +61,7 @@ final class TextCleaner {
         s = stripInlineLabel(s);
         s = stripLabel(s.trim());
         s = stripQuotes(s.trim());
-        s = stripTail(s);
+        s = stripTail(s, source);
         return s.trim();
     }
 
@@ -55,7 +75,7 @@ final class TextCleaner {
      * 原文本身就是多段时不动，避免误删真正的译文。
      */
     static String clean(String s, String source) {
-        return dropMetaParagraphs(clean(s), source);
+        return dropMetaParagraphs(cleanInternal(s, source), source);
     }
 
     /** 流式用：第一段一写完（出现空行）就能把“任务分析”剔掉，不用等整段结束 */
@@ -195,7 +215,7 @@ final class TextCleaner {
         return body.trim();
     }
 
-    /** 丢掉第一行的开场白（“好的，以下是翻译：”这类） */
+    /** 丢掉第一行的开场白（“好的，以下是翻译：”这类），正常译文的首行标题不动。 */
     private static String stripPreamble(String s) {
         int nl = s.indexOf('\n');
         if (nl < 0) return s; // 只有一行：多半就是译文，不动
@@ -204,17 +224,31 @@ final class TextCleaner {
         if (first.length() > 40) return s;
         String low = first.toLowerCase();
 
-        boolean courtesy = false;
+        // “好的”单独一行：纯客套
         for (int i = 0; i < COURTESY.length; i++) {
-            if (low.equals(COURTESY[i])) courtesy = true;
+            if (low.equals(COURTESY[i])) return s.substring(nl + 1);
         }
-        boolean colon = first.endsWith("：") || first.endsWith(":");
-        boolean marker = false;
-        for (int i = 0; i < MARKERS.length; i++) {
-            if (low.indexOf(MARKERS[i]) >= 0) marker = true;
+
+        // “好的，以下是翻译：”→“以下是翻译：”，再看真正开头
+        String head = low;
+        for (int i = 0; i < LEAD_INS.length; i++) {
+            if (head.startsWith(LEAD_INS[i])) {
+                head = head.substring(LEAD_INS[i].length()).trim();
+                break;
+            }
         }
-        if (!courtesy && !(colon && marker)) return s;
-        return s.substring(nl + 1);
+        if (head.length() == 0 || head.length() > 40) return s;
+        if (!looksLikeTranslationIntro(head)) return s;
+        for (int i = 0; i < PREAMBLE_HEADS.length; i++) {
+            if (head.startsWith(PREAMBLE_HEADS[i])) return s.substring(nl + 1);
+        }
+        return s;
+    }
+
+    /** 这一行必须真的在说“翻译”，才可能是开场白；“以下是步骤：”这类正常标题不能删。 */
+    private static boolean looksLikeTranslationIntro(String low) {
+        return low.indexOf("翻译") >= 0 || low.indexOf("译文") >= 0 || low.indexOf("translat") >= 0
+                || low.indexOf("中译") >= 0 || low.indexOf("英译") >= 0;
     }
 
     /** 单行开头的“译文：” */
@@ -237,21 +271,36 @@ final class TextCleaner {
         return inner;
     }
 
-    /** 丢掉结尾的“（注：…）”“希望对你有帮助”之类 */
-    private static String stripTail(String s) {
+    /** 丢掉结尾的“（注：…）”“希望对你有帮助”之类（只删译文比原文多出来的那一行）。 */
+    private static String stripTail(String s, String source) {
         int nl = s.lastIndexOf('\n');
         if (nl < 0) return s;
         String last = s.substring(nl + 1).trim();
         if (last.length() == 0) return s.substring(0, nl);
         if (last.length() > 60) return s;
+        if (!isTailNote(last)) return s;
+        // 正常译文的末行也可能就是“注：…”（原文末行本来也是 Note:…）：
+        // 只有译文比原文多出来的那一行，才当“模型自己加的说明”删掉；拿不到原文时宁可留着。
+        String src = source == null ? "" : source.trim();
+        if (src.length() == 0 || lineCount(s) <= lineCount(src)) return s;
+        return s.substring(0, nl);
+    }
+
+    private static boolean isTailNote(String last) {
         String low = last.toLowerCase();
         for (int i = 0; i < TAIL_MARKS.length; i++) {
-            if (low.startsWith(TAIL_MARKS[i])) return s.substring(0, nl);
+            if (low.startsWith(TAIL_MARKS[i])) return true;
         }
-        boolean paren = (last.startsWith("（") && last.endsWith("）")) || (last.startsWith("(") && last.endsWith(")"));
-        if (paren && (low.indexOf("注") >= 0 || low.indexOf("希望") >= 0 || low.indexOf("说明") >= 0)) {
-            return s.substring(0, nl);
+        boolean paren = (last.startsWith("（") && last.endsWith("）"))
+                || (last.startsWith("(") && last.endsWith(")"));
+        return paren && (low.indexOf("注") >= 0 || low.indexOf("希望") >= 0 || low.indexOf("说明") >= 0);
+    }
+
+    private static int lineCount(String s) {
+        int n = 1;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == '\n') n++;
         }
-        return s;
+        return n;
     }
 }
