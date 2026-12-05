@@ -41,6 +41,20 @@ public final class NetRulesTest {
         check("400 但不像参数错误", NetRules.isThinkParamError(400, "context length exceeded"), false);
         check("null raw", NetRules.isThinkParamError(400, null), false);
 
+        // 接口地址补协议：本地/内网服务补 http，公网补 https；显式写了协议就保留
+        eq("公网补 https", NetRules.normUrl("ai.pipiwangcom.com/v1"), "https://ai.pipiwangcom.com/v1");
+        eq("localhost 补 http", NetRules.normUrl("localhost:11434/v1"), "http://localhost:11434/v1");
+        eq("127.0.0.1 补 http", NetRules.normUrl("127.0.0.1:8000/v1"), "http://127.0.0.1:8000/v1");
+        eq("IPv6 回环补 http", NetRules.normUrl("[::1]:8080/v1"), "http://[::1]:8080/v1");
+        eq("10.x 补 http", NetRules.normUrl("10.0.0.2:8000"), "http://10.0.0.2:8000");
+        eq("192.168.x 补 http", NetRules.normUrl("192.168.1.5:11434/v1"), "http://192.168.1.5:11434/v1");
+        eq("172.16 补 http", NetRules.normUrl("172.16.5.4:11434"), "http://172.16.5.4:11434");
+        eq("172.31 补 http", NetRules.normUrl("172.31.255.254:11434"), "http://172.31.255.254:11434");
+        eq("172.32 是公网", NetRules.normUrl("172.32.1.1:11434"), "https://172.32.1.1:11434");
+        eq("显式 http 保留", NetRules.normUrl(" http://x.com/v1 "), "http://x.com/v1");
+        eq("显式 https 保留", NetRules.normUrl("https://x.com/v1"), "https://x.com/v1");
+        eq("空地址", NetRules.normUrl("  "), "");
+
         System.out.println();
         System.out.println(failed == 0
                 ? "全部通过：" + passed + " 项"
@@ -50,6 +64,16 @@ public final class NetRulesTest {
 
     private static void check(String name, boolean got, boolean expect) {
         if (got == expect) {
+            passed++;
+            System.out.println("  ok  " + name);
+        } else {
+            failed++;
+            System.out.println("  FAIL " + name + "\n      得到 [" + got + "]\n      期望 [" + expect + "]");
+        }
+    }
+
+    private static void eq(String name, String got, String expect) {
+        if (expect.equals(got)) {
             passed++;
             System.out.println("  ok  " + name);
         } else {

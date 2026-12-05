@@ -302,12 +302,9 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** 用户经常只填 ai.com/v1：补成 https://，省得请求时才发现没有协议。 */
+    /** 用户经常只填 ai.com/v1：补成 https://；本地/内网地址补 http://（详见 NetRules.normUrl）。 */
     private static String normUrl(String u) {
-        u = u == null ? "" : u.trim();
-        if (u.length() == 0) return "";
-        if (u.indexOf("://") < 0) u = "https://" + u;
-        return u;
+        return NetRules.normUrl(u);
     }
 
     /** 按 id 找引擎：不用数组下标当身份（engines() 里的迁移会增删条目）。 */

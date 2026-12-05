@@ -1,14 +1,64 @@
 package com.Lighttrans.app;
 
+import java.util.Locale;
+
 /**
- * 服务商响应里的纯规则判断（不依赖 Android，可直接单测）。
+ * 服务商响应与接口地址的纯规则判断（不依赖 Android，可直接单测）。
  *
- * 目前负责：结束原因是不是“被输出上限截断”。
- * 各协议的字段名不同，但值基本是  length / max_tokens / MAX_TOKENS。
+ * 目前负责三件事：
+ *   - 地址没写协议时补协议（本地/内网服务补 http，公网补 https）
+ *   - 结束原因是不是“被输出上限截断”
+ *   - 400/422 报错是不是“不认识思考参数”（用于自动去参重试一次）
  */
 final class NetRules {
 
     private NetRules() {
+    }
+
+    /**
+     * 接口地址补协议：用户经常只填 {@code ai.com/v1}，补 {@code https://}；
+     * 但本地/内网服务（Ollama、LM Studio、局域网 one-api）基本都没有 TLS，
+     * 填 {@code localhost:11434/v1} / {@code 192.168.x.x:11434/v1} 时必须补 {@code http://}，
+     * 否则会一直报“HTTPS 连接失败”。用户显式写了协议则原样保留。
+     */
+    static String normUrl(String u) {
+        String s = u == null ? "" : u.trim();
+        if (s.length() == 0) return "";
+        if (s.indexOf("://") >= 0) return s;
+        return (isLocalHost(hostOf(s)) ? "http://" : "https://") + s;
+    }
+
+    /** 取出 host（去掉 path 与端口；IPv6 字面量保留方括号），统一小写。 */
+    private static String hostOf(String u) {
+        String host = u;
+        int slash = host.indexOf('/');
+        if (slash >= 0) host = host.substring(0, slash);
+        if (host.startsWith("[")) { // [::1]:8080/v1
+            int end = host.indexOf(']');
+            return (end > 0 ? host.substring(0, end + 1) : host).toLowerCase(Locale.ROOT);
+        }
+        int colon = host.indexOf(':');
+        if (colon >= 0) host = host.substring(0, colon);
+        return host.toLowerCase(Locale.ROOT);
+    }
+
+    /** 本地/内网地址：这些服务通常只提供明文 http。 */
+    static boolean isLocalHost(String host) {
+        if (host == null || host.length() == 0) return false;
+        if ("localhost".equals(host) || "[::1]".equals(host) || "0.0.0.0".equals(host)) return true;
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.")) return true;
+        if (host.startsWith("172.")) {
+            int dot = host.indexOf('.', 4);
+            if (dot > 4) {
+                try {
+                    int second = Integer.parseInt(host.substring(4, dot));
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ignore) {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     /**
