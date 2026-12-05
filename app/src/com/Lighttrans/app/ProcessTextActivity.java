@@ -196,7 +196,7 @@ public class ProcessTextActivity extends Activity {
         btnCopy.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String s;
+                String s = "";
                 if (multiResults != null && !multiResults.isEmpty()) {
                     StringBuilder sb = new StringBuilder();
                     for (int i = 0; i < multiResults.size(); i++) {
@@ -205,9 +205,14 @@ public class ProcessTextActivity extends Activity {
                         sb.append(r.name).append("：\n").append(r.text).append("\n\n");
                     }
                     s = sb.toString().trim();
-                    if (s.length() == 0) s = source;
-                } else {
-                    s = result.length() > 0 ? result : source;
+                } else if (result.length() > 0) {
+                    s = result;
+                }
+                if (s.length() == 0) {
+                    // 翻译失败/超时/空结果时以前会静默复制原文：用户会把原文当成译文粘走，
+                    // 而且按钮还会显示“已复制”。现在明确提示，不写剪贴板。
+                    toast("还没有译文");
+                    return;
                 }
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("轻译", s));
