@@ -169,6 +169,11 @@ public class ProcessTextActivity extends Activity {
                 if (cur == null) return;
                 cur.think = cur.think == Engine.THINK_AUTO ? Engine.THINK_OFF
                         : (cur.think == Engine.THINK_OFF ? Engine.THINK_ON : Engine.THINK_AUTO);
+                // 与 EngineStore.setEngineThink 保持一致：切换思考模式就重新探测一次参数支持。
+                // 快照里的 thinkParamOk 可能还是上次自动降级后的 false，不一起置回的话，
+                // 本次请求根本不会带思考参数，收尾时还会把持久化里刚置回的 true 冲回 false，
+                // 结果就是“界面上开关在变，实际请求参数永远不变”。
+                cur.thinkParamOk = true;
                 store.setEngineThink(cur.id, cur.think);
                 updateThinkLabel();
                 doTranslate();
@@ -464,6 +469,8 @@ public class ProcessTextActivity extends Activity {
         final int seq;
         final Engine eng;
         final long start = System.currentTimeMillis();
+        /** 本次请求开始时这个引擎还“认”思考参数；只有它被服务商拒成 false 才值得落盘。 */
+        final boolean thinkOkAtStart;
         final StringBuilder ans = new StringBuilder();
         final StringBuilder rea = new StringBuilder();
         private long lastFlush = 0;
@@ -471,6 +478,7 @@ public class ProcessTextActivity extends Activity {
         BaseSink(int seq, Engine eng) {
             this.seq = seq;
             this.eng = eng;
+            this.thinkOkAtStart = eng.thinkParamOk;
         }
 
         @Override
@@ -490,7 +498,9 @@ public class ProcessTextActivity extends Activity {
         @Override
         public final void onDone(String full, String error) {
             if (reqSeq != seq) return;
-            store.flushEngineFlags(eng);
+            // 只落盘“本次请求探出来的降级结论”。请求开始时快照就不能用参数时反写没有任何意义，
+            // 反而会把卡片/设置页刚置回的 true 又冲成 false（见思考开关状态同步的修复）。
+            if (thinkOkAtStart && !eng.thinkParamOk) store.flushEngineFlags(eng);
             if (error == null && ans.length() == 0 && full != null && full.length() > 0) ans.append(full);
             // 收尾统一清洗：开场白 / 引号 / 代码块 / 思维链标签 / 结尾说明 全部剥掉
             String cleaned = TextCleaner.clean(ans.toString(), source);

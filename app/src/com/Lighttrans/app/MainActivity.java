@@ -530,6 +530,8 @@ public class MainActivity extends Activity {
     /** 流式测试：结果边收边显示，跟悬浮卡片同款效果。连点只认最后一次。 */
     private void runTest(final Engine e, String prompt, final String text, final boolean withModel) {
         final int seq = ++testSeq;
+        // 只在“本次测试把引擎从认参数探成不认参数”时才落盘（避免快照过期时反写 true→false）
+        final boolean thinkOkAtStart = e.thinkParamOk;
         if (testCancel != null) {
             testCancel.cancel();
             testCancel = null;
@@ -567,7 +569,7 @@ public class MainActivity extends Activity {
                 btnTest.setEnabled(true);
                 btnTest.setAlpha(1f);
                 btnTest.setText("测试");
-                store.flushEngineFlags(e);
+                if (thinkOkAtStart && !e.thinkParamOk) store.flushEngineFlags(e);
                 if (error != null) {
                     tvTest.setTextColor(getColor(R.color.danger));
                     tvTest.setText(head(e, withModel, 0) + "失败： " + error
