@@ -223,16 +223,19 @@ public class MainActivity extends Activity {
             t1.setTextSize(15);
             t1.setTextColor(getColor(R.color.text_main));
             TextView t2 = new TextView(this);
+            // 缺 Key 预检（与卡片一致）：公网引擎没填 Key 首次请求基本必然 401，行内醒目提示
+            boolean keyMissing = e.key.length() == 0 && NetRules.needsApiKey(e.url);
             t2.setText(e.typeName()
                     + (e.model.length() == 0 ? " · 未填模型" : " · " + e.model)
                     + (e.url.length() == 0 ? " · 未填地址" : "")
-                    + (e.key.length() == 0 ? " · 无 Key" : "")
+                    + (keyMissing ? " · ⚠ 未填 API Key（公网需填）"
+                       : (e.key.length() == 0 ? " · 无 Key（本地可留空）" : ""))
                     + (e.style == null || e.style.length() == 0 || "general".equals(e.style)
                        ? "" : " · 风格:" + Prompts.styleName(e.style))
                     + (e.think == Engine.THINK_ON ? " · 思考:开启" : "")
                     + (e.compare && store.multiMode() ? " · 参与对比" : ""));
             t2.setTextSize(11);
-            t2.setTextColor(getColor(R.color.text_hint));
+            t2.setTextColor(getColor(keyMissing ? R.color.warning : R.color.text_hint));
             col.addView(t1);
             col.addView(t2);
 

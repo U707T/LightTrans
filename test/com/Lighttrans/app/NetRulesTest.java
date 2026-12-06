@@ -55,6 +55,17 @@ public final class NetRulesTest {
         eq("显式 https 保留", NetRules.normUrl("https://x.com/v1"), "https://x.com/v1");
         eq("空地址", NetRules.normUrl("  "), "");
 
+        // 缺 Key 软预检：公网接口通常必须填 Key，本地/内网允许无鉴权（只提示不拦截）
+        check("公网需要 Key", NetRules.needsApiKey("https://ai.pipiwangcom.com/v1"), true);
+        check("无协议公网也需要 Key", NetRules.needsApiKey("ai.pipiwangcom.com/v1"), true);
+        check("172.x 内网不需要 Key", NetRules.needsApiKey("172.20.3.4:11434/v1"), false);
+        check("localhost 不需要 Key", NetRules.needsApiKey("http://localhost:11434/v1"), false);
+        check("127 不需要 Key", NetRules.needsApiKey("http://127.0.0.1:8000/v1"), false);
+        check("192.168 不需要 Key", NetRules.needsApiKey("192.168.1.5:11434/v1"), false);
+        check("10.x 不需要 Key", NetRules.needsApiKey("http://10.0.0.2:8000"), false);
+        check("空地址不需要 Key", NetRules.needsApiKey(""), false);
+        check("null 地址不需要 Key", NetRules.needsApiKey(null), false);
+
         System.out.println();
         System.out.println(failed == 0
                 ? "全部通过：" + passed + " 项"

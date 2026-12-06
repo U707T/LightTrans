@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.text.Layout;
 import android.util.DisplayMetrics;
 import android.view.MenuItem;
 import android.view.View;
@@ -58,6 +59,22 @@ public class ProcessTextActivity extends Activity {
     /** 当前正在跑的请求，换引擎/关卡片时统一取消。 */
     private final List<TranslateClient.Cancel> running = new ArrayList<TranslateClient.Cancel>();
 
+    /** 单引擎请求的计时器：每 500ms 刷新「已用 x.xs」；onFinish/onDestroy 必须停表。 */
+    private boolean elapsedOn = false;
+    private long elapsedStart = 0;
+    private String elapsedPrefix = "";
+    /** 本次请求的「缺 Key」软预检提示（空 = 不需要提示）。 */
+    private String keyWarnNote = "";
+    private final Runnable elapsedTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!elapsedOn) return;
+            long ms = System.currentTimeMillis() - elapsedStart;
+            tvStatus.setText(elapsedPrefix + secs(ms) + keyWarnNote);
+            tvStatus.postDelayed(this, 500);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle icicle) {
         super.onCreate(icicle);
@@ -95,18 +112,35 @@ public class ProcessTextActivity extends Activity {
         longSource = source.length() > LONG_TEXT_WARN;
 
         tvSrc.setText(source);
-        // 原文超过 3 行时给一个展开入口：不然长文本没法核对到底把什么发出去了
-        if (source.length() > 80) {
-            tvSrcToggle.setVisibility(View.VISIBLE);
-            tvSrcToggle.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    srcExpanded = !srcExpanded;
-                    tvSrc.setMaxLines(srcExpanded ? Integer.MAX_VALUE : 3);
-                    tvSrcToggle.setText(srcExpanded ? "收起原文 ▴" : "展开原文 ▾");
+        // 是否给「展开原文」按实际布局行数判断，而不是字符数：60 字中文换行后可能超过 3 行
+        // 却没有入口，90 字符英文可能只占 1 行。post 到布局完成后再量，避免首帧误判。
+        tvSrc.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                Layout l = tvSrc.getLayout();
+                boolean over;
+                if (l != null) {
+                    int last = l.getLineCount() - 1;
+                    over = last >= 0 && l.getEllipsisCount(last) > 0;
+                } else {
+                    over = source.length() > 80; // 极端情况下布局还没算出来：退回旧的粗判
                 }
-            });
-        }
+                if (!over) return;
+                tvSrcToggle.setVisibility(View.VISIBLE);
+                tvSrcToggle.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        srcExpanded = !srcExpanded;
+                        tvSrc.setMaxLines(srcExpanded ? Integer.MAX_VALUE : 3);
+                        tvSrcToggle.setText(srcExpanded ? "收起原文 ▴" : "展开原文 ▾");
+                    }
+                });
+            }
+        });
+        // 从分享（只读）进入时「替换原文」隐藏，并在按钮行原地说明原因
+        TextView tvReadOnlyHint = (TextView) findViewById(R.id.tvReadOnlyHint);
+        if (readOnly && tvReadOnlyHint != null) tvReadOnlyHint.setVisibility(View.VISIBLE);
         btnReplace.setVisibility(readOnly ? View.GONE : View.VISIBLE);
 
         // ---------- 引擎下拉 ----------
@@ -258,6 +292,7 @@ public class ProcessTextActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopElapsed();
         cancelRunning();
         super.onDestroy();
     }
@@ -323,6 +358,49 @@ public class ProcessTextActivity extends Activity {
         return longSource ? "（原文 " + source.length() + " 字，可能超出模型上限，建议分段翻译）" : "";
     }
 
+    /** 开始计时：状态行显示「正在用 X 翻译…（流式/整段）已用 0.0s」，之后每 500ms 刷新。 */
+    private void startElapsed(String prefix) {
+        stopElapsed();
+        elapsedPrefix = prefix;
+        elapsedStart = System.currentTimeMillis();
+        elapsedOn = true;
+        tvStatus.setText(elapsedPrefix + "0.0s" + keyWarnNote);
+        tvStatus.post(elapsedTick);
+    }
+
+    /** 停表：onFinish / onDestroy / 重新发起翻译时必须调用，避免回调泄漏和状态行被旧计时器覆盖。 */
+    private void stopElapsed() {
+        elapsedOn = false;
+        if (tvStatus != null) tvStatus.removeCallbacks(elapsedTick);
+    }
+
+    /**
+     * 缺 Key 软预检（只提示不拦截）：公网接口没填 Key 时首次请求基本必然是 401，
+     * 提前告诉用户去哪填；本地/内网（Ollama 等）无鉴权是合法的，不提示。
+     */
+    private String keyWarn(Engine e) {
+        if (e == null || (e.key != null && e.key.length() > 0)) return "";
+        if (!NetRules.needsApiKey(e.url)) return "";
+        return " · ⚠ 「" + e.name + "」还没填 API Key：打开「轻译」→ 点引擎行填写（仍会继续尝试）";
+    }
+
+    /** 成功状态行补上「实际生效」的非默认设置：风格与思考（默认值不刷屏）。 */
+    private String extraInfo(Engine e) {
+        StringBuilder sb = new StringBuilder();
+        if (e.style != null && e.style.length() > 0 && !"general".equals(e.style)) {
+            sb.append(" · ").append(Prompts.styleName(e.style));
+        }
+        if (e.think == Engine.THINK_ON) sb.append(" · 思考开启");
+        return sb.toString();
+    }
+
+    /** 对比模式状态行：完成数 + 失败数 + 语言（失败数只看块内文字容易漏）。 */
+    private String batchStatus(Batch b) {
+        return b.total + " 个引擎 · 已完成 " + b.done + "/" + b.total
+                + (b.fail > 0 ? "（" + b.fail + " 失败）" : "")
+                + " · " + langText() + longNote();
+    }
+
     /** 禁用时同时压暗：否则「翻译中」的按钮看起来和可点的一模一样。 */
     private void setRetryEnabled(boolean on) {
         btnRetry.setEnabled(on);
@@ -362,6 +440,8 @@ public class ProcessTextActivity extends Activity {
 
     private void doTranslate() {
         if (source.length() == 0) return;
+        stopElapsed();
+        keyWarnNote = "";
         if (engines.isEmpty()) {
             tvDst.setText("");
             tvStatus.setTextColor(getColor(R.color.text_hint));
@@ -404,7 +484,10 @@ public class ProcessTextActivity extends Activity {
             final int seq = ++reqSeq;
             tvDst.setText("…");
             tvStatus.setTextColor(getColor(R.color.text_hint));
-            tvStatus.setText("正在用 " + e.name + " 翻译…");
+            // 缺 Key 软预检：只提示不拦截（本地/内网无鉴权端点合法）
+            keyWarnNote = keyWarn(e);
+            // 关掉流式时译文整段才出现，慢引擎 30 秒界面毫无变化，看起来像卡死：显示模式 + 已用时
+            startElapsed("正在用 " + e.name + " 翻译…（" + (store.streamOn() ? "流式" : "整段") + "）已用 ");
             startTranslate(e, new SingleSink(seq, e));
             return;
         }
@@ -445,6 +528,7 @@ public class ProcessTextActivity extends Activity {
             if (!e.isConfigured()) {
                 r.error = "未配置接口地址或模型";
                 batch.done++;
+                batch.fail++;
                 continue;
             }
             // 对比结果一键「用这条 / 设为默认」：请求完成后再启用，避免把空结果采纳走。
@@ -487,12 +571,11 @@ public class ProcessTextActivity extends Activity {
             actions.addView(btnUse);
             actions.addView(btnDefault);
             col.addView(actions);
-            startTranslate(e, new MultiSink(batchSeq, e, body, r, batch, btnUse, btnDefault));
+            startTranslate(e, new MultiSink(batchSeq, e, head, body, r, batch, btnUse, btnDefault));
         }
         multiResults = results;
         tvStatus.setTextColor(getColor(R.color.text_hint));
-        tvStatus.setText(targets.size() + " 个引擎 · 已完成 " + batch.done + "/" + batch.total
-                + " · " + langText() + longNote());
+        tvStatus.setText(batchStatus(batch));
         setRetryEnabled(true);
     }
 
@@ -501,6 +584,7 @@ public class ProcessTextActivity extends Activity {
     private static final class Batch {
         int total;
         int done;
+        int fail;
     }
 
     /** 多引擎对比里单个引擎的结果。 */
@@ -604,11 +688,12 @@ public class ProcessTextActivity extends Activity {
         @Override
         void onFinish(String error) {
             if (reqSeq != seq) return;
+            stopElapsed();
             setRetryEnabled(true);
             if (error != null) {
                 tvStatus.setTextColor(getColor(R.color.danger));
                 tvStatus.setText("翻译失败： " + error
-                        + (ans.length() > 0 ? "（以上为已收到的部分译文）" : "") + longNote());
+                        + (ans.length() > 0 ? "（以上为已收到的部分译文）" : "") + longNote() + keyWarnNote);
                 if (ans.length() == 0) {
                     tvDst.setText("");
                     result = "";
@@ -616,7 +701,7 @@ public class ProcessTextActivity extends Activity {
             } else {
                 tvStatus.setTextColor(getColor(truncated ? R.color.warning : R.color.text_hint));
                 tvStatus.setText(eng.name + " · " + secs(System.currentTimeMillis() - start)
-                        + " · " + langText() + longNote()
+                        + " · " + langText() + extraInfo(eng) + longNote() + keyWarnNote
                         + (truncated ? " · ⚠ 输出可能被模型上限截断，建议分段翻译" : ""));
             }
         }
@@ -624,14 +709,17 @@ public class ProcessTextActivity extends Activity {
 
     /** 多引擎：每个引擎一块，各自流式刷新。 */
     private final class MultiSink extends BaseSink {
+        private final TextView head;
         private final TextView body;
         private final Result res;
         private final Batch batch;
         private final Button btnUse;
         private final Button btnDefault;
 
-        MultiSink(int seq, Engine e, TextView body, Result res, Batch batch, Button btnUse, Button btnDefault) {
+        MultiSink(int seq, Engine e, TextView head, TextView body, Result res, Batch batch,
+                  Button btnUse, Button btnDefault) {
             super(seq, e);
+            this.head = head;
             this.body = body;
             this.res = res;
             this.batch = batch;
@@ -659,6 +747,9 @@ public class ProcessTextActivity extends Activity {
             res.text = ans.toString();
             res.error = error;
             batch.done++;
+            if (error != null) batch.fail++;
+            // 块头补上实际耗时（失败也标，便于判断是超时还是秒拒）
+            head.setText(head.getText() + "  ·  " + secs(System.currentTimeMillis() - start));
             // 这一块结束后才允许「用这条」（没有译文就只留「设为默认」可用）
             boolean adoptable = res.text.length() > 0;
             btnUse.setEnabled(adoptable);
@@ -674,8 +765,7 @@ public class ProcessTextActivity extends Activity {
                 body.setText(ans.toString() + "\n⚠ 输出可能被模型上限截断，建议分段翻译");
             }
             tvStatus.setTextColor(getColor(R.color.text_hint));
-            tvStatus.setText(batch.total + " 个引擎 · 已完成 " + batch.done + "/" + batch.total
-                    + " · " + langText() + longNote());
+            tvStatus.setText(batchStatus(batch));
         }
     }
 

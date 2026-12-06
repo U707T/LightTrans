@@ -62,6 +62,20 @@ final class NetRules {
     }
 
     /**
+     * 接口地址是否属于「公网、通常必须填 API Key」。
+     *
+     * 用于缺 Key 软预检：公网接口没填 Key 基本必然 401，提前提示用户；
+     * 本地/内网服务（Ollama、LM Studio、局域网 one-api）允许无鉴权，不能一刀切。
+     */
+    static boolean needsApiKey(String url) {
+        String u = url == null ? "" : url.trim();
+        if (u.length() == 0) return false;
+        int i = u.indexOf("://");
+        if (i >= 0) u = u.substring(i + 3);
+        return !isLocalHost(hostOf(u));
+    }
+
+    /**
      * 结束原因是否表示“模型输出被 token 上限截断”：
      * OpenAI 兼容 {@code finish_reason=length}、Anthropic {@code stop_reason=max_tokens}、
      * Gemini {@code finishReason=MAX_TOKENS}。
