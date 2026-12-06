@@ -9,6 +9,7 @@ import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -16,6 +17,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -228,24 +230,21 @@ public class ProcessTextActivity extends Activity {
         btnReplace.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String out = result;
-                if (out.length() == 0 && multiResults != null) {
-                    for (int i = 0; i < multiResults.size(); i++) {
-                        Result r = multiResults.get(i);
-                        if (r.error == null && r.text.length() > 0) {
-                            out = r.text;
-                            break;
-                        }
-                    }
-                }
+                String out = bestTranslation();
                 if (out.length() == 0) {
                     toast("还没有译文");
                     return;
                 }
-                Intent res = new Intent();
-                res.putExtra(Intent.EXTRA_PROCESS_TEXT, (CharSequence) out);
-                setResult(RESULT_OK, res);
-                finish();
+                replaceAndFinish(out);
+            }
+        });
+        // 副动作：长按可选「替换为双语对照」（原文 + 译文）。从分享（只读）进入时按钮隐藏，走不到这里。
+        btnReplace.setContentDescription("替换原文（长按可选双语对照）");
+        btnReplace.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showReplaceMenu();
+                return true;
             }
         });
 
@@ -448,7 +447,47 @@ public class ProcessTextActivity extends Activity {
                 batch.done++;
                 continue;
             }
-            startTranslate(e, new MultiSink(batchSeq, e, body, r, batch));
+            // 对比结果一键「用这条 / 设为默认」：请求完成后再启用，避免把空结果采纳走。
+            final Button btnUse = smallActionButton("用这条");
+            final Button btnDefault = smallActionButton("设为默认");
+            btnUse.setEnabled(false);
+            btnUse.setAlpha(0.45f);
+            btnDefault.setEnabled(false);
+            btnDefault.setAlpha(0.45f);
+            btnUse.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (r.text.length() == 0) {
+                        toast("这一块还没有译文");
+                        return;
+                    }
+                    if (readOnly) {
+                        copyToClipboard(r.text);
+                        toast("已复制「" + e.name + "」的译文");
+                    } else {
+                        replaceAndFinish(r.text);
+                    }
+                }
+            });
+            btnDefault.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    store.setSelectedId(e.id);
+                    int at = indexOfEngine(e.id);
+                    if (at >= 0) {
+                        lastTriggeredPos = at; // 抑制 onItemSelected 触发的重译
+                        spEngine.setSelection(at);
+                    }
+                    toast("已设为默认引擎：「" + e.name + "」");
+                }
+            });
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setPadding(0, dp(2), 0, 0);
+            actions.addView(btnUse);
+            actions.addView(btnDefault);
+            col.addView(actions);
+            startTranslate(e, new MultiSink(batchSeq, e, body, r, batch, btnUse, btnDefault));
         }
         multiResults = results;
         tvStatus.setTextColor(getColor(R.color.text_hint));
@@ -588,12 +627,16 @@ public class ProcessTextActivity extends Activity {
         private final TextView body;
         private final Result res;
         private final Batch batch;
+        private final Button btnUse;
+        private final Button btnDefault;
 
-        MultiSink(int seq, Engine e, TextView body, Result res, Batch batch) {
+        MultiSink(int seq, Engine e, TextView body, Result res, Batch batch, Button btnUse, Button btnDefault) {
             super(seq, e);
             this.body = body;
             this.res = res;
             this.batch = batch;
+            this.btnUse = btnUse;
+            this.btnDefault = btnDefault;
         }
 
         @Override
@@ -616,6 +659,12 @@ public class ProcessTextActivity extends Activity {
             res.text = ans.toString();
             res.error = error;
             batch.done++;
+            // 这一块结束后才允许「用这条」（没有译文就只留「设为默认」可用）
+            boolean adoptable = res.text.length() > 0;
+            btnUse.setEnabled(adoptable);
+            btnUse.setAlpha(adoptable ? 1f : 0.45f);
+            btnDefault.setEnabled(true);
+            btnDefault.setAlpha(1f);
             if (error != null) {
                 body.setTextColor(getColor(R.color.danger));
                 body.setText(ans.length() > 0 ? ans.toString() + "\n（失败： " + error + "）" : "失败： " + error);
@@ -628,6 +677,81 @@ public class ProcessTextActivity extends Activity {
             tvStatus.setText(batch.total + " 个引擎 · 已完成 " + batch.done + "/" + batch.total
                     + " · " + langText() + longNote());
         }
+    }
+
+    /** 当前可用的译文：单引擎取 result，多引擎取第一个「有结果且没失败」的块。 */
+    private String bestTranslation() {
+        if (result.length() > 0) return result;
+        if (multiResults != null) {
+            for (int i = 0; i < multiResults.size(); i++) {
+                Result r = multiResults.get(i);
+                if (r.error == null && r.text.length() > 0) return r.text;
+            }
+        }
+        return "";
+    }
+
+    /** 写回宿主输入框并关闭卡片（只读/分享入口不走这里）。 */
+    private void replaceAndFinish(String out) {
+        Intent res = new Intent();
+        res.putExtra(Intent.EXTRA_PROCESS_TEXT, (CharSequence) out);
+        setResult(RESULT_OK, res);
+        finish();
+    }
+
+    private void copyToClipboard(String s) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("轻译", s));
+    }
+
+    /** 「替换原文」长按菜单：只替换译文 / 替换为「原文 + 译文」双语对照。 */
+    private void showReplaceMenu() {
+        PopupMenu pm = new PopupMenu(this, btnReplace);
+        pm.getMenu().add(0, 1, 0, "替换原文（仅译文）");
+        pm.getMenu().add(0, 2, 1, "替换为双语对照（原文 + 译文）");
+        pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                String out = bestTranslation();
+                if (out.length() == 0) {
+                    toast("还没有译文");
+                    return true;
+                }
+                if (item.getItemId() == 2) out = source + "\n\n" + out;
+                replaceAndFinish(out);
+                return true;
+            }
+        });
+        pm.show();
+    }
+
+    /** 对比块里的小动作按钮（统一小尺寸，避免多块结果时卡片被按钮撑得太高）。 */
+    private Button smallActionButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(11);
+        b.setTextColor(getColor(R.color.primary));
+        b.setStateListAnimator(null);
+        b.setBackgroundResource(R.drawable.btn_plain);
+        b.setPadding(dp(10), dp(3), dp(10), dp(3));
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(6));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** 卡片里的 engines 快照与对比列表不是同一份对象，按 id 找下标。 */
+    private int indexOfEngine(String id) {
+        if (id == null) return -1;
+        for (int i = 0; i < engines.size(); i++) {
+            if (id.equals(engines.get(i).id)) return i;
+        }
+        return -1;
     }
 
     private void toast(String s) {
