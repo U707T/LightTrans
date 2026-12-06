@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private Spinner spLang;
     private EditText edTest;
     private TextView tvTest;
-    private CheckBox cbMulti, cbStream;
+    private CheckBox cbMulti, cbStream, cbMixed;
     private Button btnTest;
     private TextView tvVersion;
     private int accent;
@@ -119,6 +119,16 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean checked) {
                 store.setMultiMode(checked);
+            }
+        });
+
+        // ---------- 混排优化提示词开关（A3 默认行为，可关掉回到旧规则） ----------
+        cbMixed = (CheckBox) findViewById(R.id.cbMixed);
+        cbMixed.setChecked(store.mixedPromptOn());
+        cbMixed.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                store.setMixedPromptOn(checked);
             }
         });
 
@@ -507,7 +517,7 @@ public class MainActivity extends Activity {
     // ---------- 测试 ----------
 
     private String resolvePrompt(Engine e) {
-        return Prompts.buildPrompt(e.style, e.customPrompt, store.targetLang());
+        return Prompts.buildPrompt(e.style, e.customPrompt, store.targetLang(), store.mixedPromptOn());
     }
 
     private void test() {

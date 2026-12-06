@@ -42,23 +42,70 @@ final class NetRules {
         return host.toLowerCase(Locale.ROOT);
     }
 
-    /** 本地/内网地址：这些服务通常只提供明文 http。 */
+    /**
+     * 本地/内网地址：这些服务通常只提供明文 http，也常常没有鉴权（不需要 API Key）。
+     *
+     * 覆盖常见的自建部署写法，避免把内网地址误判成公网：
+     *   - 本机：localhost、127.0.0.0/8、[::1]、0.0.0.0、[::]
+     *   - IPv4 私网：10/8、172.16/12、192.168/16
+     *   - 链路本地 / 运营商 NAT：169.254/16、100.64/10（Tailscale 等）
+     *   - IPv6 私网：ULA fc00::/7、链路本地 fe80::/10、IPv4 映射地址
+     *   - 局域网主机名：单段主机名（nas、myserver）、.local（mDNS）、.lan、
+     *     .internal（host.docker.internal）、.home.arpa 等
+     */
     static boolean isLocalHost(String host) {
-        if (host == null || host.length() == 0) return false;
-        if ("localhost".equals(host) || "[::1]".equals(host) || "0.0.0.0".equals(host)) return true;
-        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.")) return true;
-        if (host.startsWith("172.")) {
-            int dot = host.indexOf('.', 4);
-            if (dot > 4) {
-                try {
-                    int second = Integer.parseInt(host.substring(4, dot));
-                    return second >= 16 && second <= 31;
-                } catch (NumberFormatException ignore) {
-                    return false;
-                }
-            }
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.length() == 0) return false;
+        // IPv6 字面量统一去掉方括号（[::1] → ::1），下面按有无冒号区分 IPv4 / IPv6
+        if (h.length() > 2 && h.charAt(0) == '[' && h.charAt(h.length() - 1) == ']') {
+            h = h.substring(1, h.length() - 1);
         }
+        if ("localhost".equals(h) || "0.0.0.0".equals(h)) return true;
+        if (h.indexOf(':') >= 0) return isLocalIpv6(h);
+        if (isPrivateIpv4(h)) return true;
+        // 局域网主机名：单段主机名（没有 DNS 域名后缀）只可能是本机/局域网；
+        // .local 是 mDNS 保留后缀，.lan/.internal/.home.arpa 也不是公网域名。
+        if (h.indexOf('.') < 0) return true;
+        return h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".internal")
+                || h.endsWith(".home.arpa") || h.endsWith(".localhost");
+    }
+
+    /** IPv4 私网 / 回环 / 链路本地 / CGNAT；非标准写法（解析失败）按公网处理。 */
+    private static boolean isPrivateIpv4(String h) {
+        String[] parts = h.split("\\.", -1);
+        if (parts.length != 4) return false;
+        int[] n = new int[4];
+        for (int i = 0; i < 4; i++) {
+            int v;
+            try {
+                v = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignore) {
+                return false;
+            }
+            if (v < 0 || v > 255) return false;
+            n[i] = v;
+        }
+        if (n[0] == 127) return true;                                   // 回环 127.0.0.0/8
+        if (n[0] == 10) return true;                                    // 10.0.0.0/8
+        if (n[0] == 192 && n[1] == 168) return true;                    // 192.168.0.0/16
+        if (n[0] == 172 && n[1] >= 16 && n[1] <= 31) return true;       // 172.16.0.0/12
+        if (n[0] == 169 && n[1] == 254) return true;                    // 链路本地 169.254.0.0/16
+        if (n[0] == 100 && n[1] >= 64 && n[1] <= 127) return true;      // CGNAT 100.64.0.0/10
         return false;
+    }
+
+    /** IPv6 本机/私网：回环、ULA fc00::/7、链路本地 fe80::/10、IPv4 映射地址。 */
+    private static boolean isLocalIpv6(String h) {
+        if ("::".equals(h) || "::1".equals(h)) return true;
+        if (h.startsWith("::ffff:")) return isPrivateIpv4(h.substring(7));
+        // ULA：首字节 fc/fd（fc00::/7）
+        if (h.startsWith("fc") || h.startsWith("fd")) return true;
+        // 链路本地 fe80::/10：首段 fe80–febf
+        int colon = h.indexOf(':');
+        String first = colon >= 0 ? h.substring(0, colon) : h;
+        return first.startsWith("fe8") || first.startsWith("fe9")
+                || first.startsWith("fea") || first.startsWith("feb");
     }
 
     /**

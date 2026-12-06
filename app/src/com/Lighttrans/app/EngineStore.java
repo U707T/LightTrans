@@ -31,6 +31,20 @@ public class EngineStore {
         sp.edit().putBoolean("stream", on).apply();
     }
 
+    // ---------------- 混排优化提示词 ----------------
+
+    /**
+     * 是否启用「通用」风格的中英混排优化（A3 默认行为）。
+     * 默认开（保持 v3.12 的发版行为）；关掉时用 v3.11 的旧提示词，避免模型改写混排文本里的英文片段。
+     */
+    public boolean mixedPromptOn() {
+        return sp.getBoolean("mixedPrompt", true);
+    }
+
+    public void setMixedPromptOn(boolean on) {
+        sp.edit().putBoolean("mixedPrompt", on).apply();
+    }
+
     // ---------------- 引擎列表 ----------------
 
     /**
@@ -129,7 +143,10 @@ public class EngineStore {
             if (Prompts.styleById(legacyStyle) != null || Prompts.CUSTOM_STYLE_ID.equals(legacyStyle)) {
                 fallback = legacyStyle;
             } else if (legacyPrompt != null && legacyPrompt.length() > 0
-                    && !legacyPrompt.equals(Prompts.STYLES[0].prompt)) {
+                    && !legacyPrompt.equals(Prompts.STYLES[0].prompt)
+                    && !legacyPrompt.equals(Prompts.GENERAL_PROMPT_PLAIN)) {
+                // 旧版「通用」的文案（GENERAL_PROMPT_PLAIN）不算自定义：
+                // 否则升级后老用户会被钉在“自定义”，既吃不到混排优化、也开关无效。
                 fallback = Prompts.CUSTOM_STYLE_ID;
             }
             for (int i = 0; i < list.size(); i++) {

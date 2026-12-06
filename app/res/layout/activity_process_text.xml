@@ -155,14 +155,14 @@
                 android:gravity="end"
                 android:orientation="horizontal">
 
-                <!-- 从分享进入时只能复制：原地说明原因，避免“替换原文”直接消失被当成 bug -->
+                <!-- 只读入口（分享进入 / 宿主只读选区）只能复制：原地说明原因，避免“替换原文”消失被当成 bug -->
                 <TextView
                     android:id="@+id/tvReadOnlyHint"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:gravity="center_vertical"
-                    android:text="从分享进入，只能复制，无法写回原处"
+                    android:text="当前入口只能复制，无法写回原处"
                     android:textColor="@color/text_hint"
                     android:textSize="11sp"
                     android:visibility="gone" />

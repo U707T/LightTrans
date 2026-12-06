@@ -70,6 +70,16 @@
                 android:text="多引擎对比（同时请求多个引擎）"
                 android:textColor="@color/text_main"
                 android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/cbMixed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:buttonTint="@color/primary"
+                android:text="混排优化提示词（原文与目标语言混排时只翻外语片段）"
+                android:textColor="@color/text_main"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <!-- ==================== AI 引擎 ==================== -->

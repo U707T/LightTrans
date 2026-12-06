@@ -54,6 +54,20 @@ public final class NetRulesTest {
         eq("显式 http 保留", NetRules.normUrl(" http://x.com/v1 "), "http://x.com/v1");
         eq("显式 https 保留", NetRules.normUrl("https://x.com/v1"), "https://x.com/v1");
         eq("空地址", NetRules.normUrl("  "), "");
+        // 自建/内网的其它常见写法：主机名、IPv6 私网、链路本地、CGNAT 也要补 http
+        eq("局域网主机名补 http", NetRules.normUrl("nas:11434/v1"), "http://nas:11434/v1");
+        eq("mDNS .local 补 http", NetRules.normUrl("myserver.local:8080"), "http://myserver.local:8080");
+        eq("host.docker.internal 补 http",
+                NetRules.normUrl("host.docker.internal:11434"), "http://host.docker.internal:11434");
+        eq("IPv6 ULA 补 http", NetRules.normUrl("[fd00::1]:11434/v1"), "http://[fd00::1]:11434/v1");
+        eq("IPv6 链路本地补 http", NetRules.normUrl("[fe80::1]:8080"), "http://[fe80::1]:8080");
+        eq("IPv6 未指定地址补 http", NetRules.normUrl("[::]:8080"), "http://[::]:8080");
+        eq("IPv4 映射的私网补 http",
+                NetRules.normUrl("[::ffff:192.168.1.5]:8080/v1"), "http://[::ffff:192.168.1.5]:8080/v1");
+        eq("链路本地 IPv4 补 http", NetRules.normUrl("169.254.1.2:8080"), "http://169.254.1.2:8080");
+        eq("CGNAT 100.64 补 http", NetRules.normUrl("100.64.0.1:11434"), "http://100.64.0.1:11434");
+        eq("100.128 是公网", NetRules.normUrl("100.128.0.1:11434"), "https://100.128.0.1:11434");
+        eq("172.15 是公网", NetRules.normUrl("172.15.1.1:11434"), "https://172.15.1.1:11434");
 
         // 缺 Key 软预检：公网接口通常必须填 Key，本地/内网允许无鉴权（只提示不拦截）
         check("公网需要 Key", NetRules.needsApiKey("https://ai.pipiwangcom.com/v1"), true);
@@ -65,6 +79,20 @@ public final class NetRulesTest {
         check("10.x 不需要 Key", NetRules.needsApiKey("http://10.0.0.2:8000"), false);
         check("空地址不需要 Key", NetRules.needsApiKey(""), false);
         check("null 地址不需要 Key", NetRules.needsApiKey(null), false);
+        // 自建/内网的常见写法：主机名、IPv6 ULA/链路本地、链路本地/CGNAT IPv4 都不该误报缺 Key
+        check("局域网主机名不需要 Key", NetRules.needsApiKey("http://nas:11434/v1"), false);
+        check(".local 不需要 Key", NetRules.needsApiKey("http://myserver.local:8080"), false);
+        check("host.docker.internal 不需要 Key",
+                NetRules.needsApiKey("http://host.docker.internal:11434"), false);
+        check("IPv6 ULA 不需要 Key", NetRules.needsApiKey("http://[fd00::1]:11434/v1"), false);
+        check("IPv6 链路本地不需要 Key", NetRules.needsApiKey("[fe80::1]:8080"), false);
+        check("IPv6 回环不需要 Key", NetRules.needsApiKey("http://[::1]:8080/v1"), false);
+        check("链路本地 IPv4 不需要 Key", NetRules.needsApiKey("http://169.254.10.20:8080"), false);
+        check("CGNAT 100.64 不需要 Key", NetRules.needsApiKey("http://100.64.0.1:11434"), false);
+        check("100.128 公网需要 Key", NetRules.needsApiKey("https://100.128.0.1/v1"), true);
+        check("172.32 公网需要 Key", NetRules.needsApiKey("https://172.32.1.1:11434"), true);
+        check("192.169 公网需要 Key", NetRules.needsApiKey("https://192.169.1.1/v1"), true);
+        check("公网域名仍需要 Key", NetRules.needsApiKey("https://api.openai.com/v1"), true);
 
         System.out.println();
         System.out.println(failed == 0

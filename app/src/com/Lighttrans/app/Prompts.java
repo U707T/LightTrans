@@ -72,6 +72,19 @@ public final class Prompts {
     };
 
     /**
+     * 「通用」风格在「混排优化提示词」关闭时使用的旧版文案（v3.11 及以前）。
+     *
+     * A3 改默认提示词后，纯中文夹英文术语的文本也可能被模型改写英文片段；
+     * 设置页留了开关，关掉就回到这份「整段已是目标语言就原样输出」的保守规则。
+     */
+    public static final String GENERAL_PROMPT_PLAIN =
+            "你是一个专业的翻译引擎，请把用户输入的文本翻译成{目标语言}。\n"
+            + "要求：\n"
+            + "1. 只输出译文本身：不要任何开场白（如“以下是翻译”“翻译如下”“好的”）、不要解释、不要加引号、不要加“译文：”前缀、不要加结尾说明，第一个字符就是译文；\n"
+            + "2. 保留原文的换行、段落与格式，专业术语前后一致；\n"
+            + "3. 如果原文已经是{目标语言}，就原样输出，不要换成别的语言。";
+
+    /**
      * 统一加在提示词最前面。
      *
      * 有些模型（尤其套了代理的）会把原文当成"用户说的话"来回答：
@@ -155,7 +168,18 @@ public final class Prompts {
      * 这里兜底把语言追加到末尾，保证“翻译模式”永远生效。
      */
     public static String buildPrompt(String styleId, String customPrompt, String langId) {
-        String tpl = promptFor(styleId, customPrompt);
+        return buildPrompt(styleId, customPrompt, langId, true);
+    }
+
+    /**
+     * 同 {@link #buildPrompt(String, String, String)}，但可以关掉「混排优化提示词」：
+     * 关掉时「通用」风格回到 {@link #GENERAL_PROMPT_PLAIN}（整段已是目标语言就原样输出）。
+     *
+     * @param mixedPromptOn 是否启用中英混排优化（对应设置页的开关，默认开）
+     */
+    public static String buildPrompt(String styleId, String customPrompt, String langId,
+                                     boolean mixedPromptOn) {
+        String tpl = promptFor(styleId, customPrompt, mixedPromptOn);
         String instr = langInstruction(langId);
         String body = tpl.indexOf("{目标语言}") >= 0
                 ? tpl.replace("{目标语言}", instr)
@@ -171,11 +195,26 @@ public final class Prompts {
 
     /** 解析某个引擎实际使用的提示词模板（“自定义”留空时退回“通用”）。 */
     public static String promptFor(String styleId, String customPrompt) {
+        return promptFor(styleId, customPrompt, true);
+    }
+
+    /**
+     * 解析实际使用的提示词模板（“自定义”留空时退回“通用”）。
+     *
+     * @param mixedPromptOn 是否启用混排优化；只影响「通用」（以及自定义留空退回通用的情况）
+     */
+    public static String promptFor(String styleId, String customPrompt, boolean mixedPromptOn) {
         if (CUSTOM_STYLE_ID.equals(styleId)) {
             String cp = customPrompt == null ? "" : customPrompt.trim();
-            return cp.length() > 0 ? cp : STYLES[0].prompt;
+            return cp.length() > 0 ? cp : generalPrompt(mixedPromptOn);
         }
         Style s = styleById(styleId);
-        return s != null ? s.prompt : STYLES[0].prompt;
+        if (s == null || "general".equals(s.id)) return generalPrompt(mixedPromptOn);
+        return s.prompt;
+    }
+
+    /** 「通用」风格文案：混排开关开 = 新规则，关 = v3.11 旧规则。 */
+    private static String generalPrompt(boolean mixedPromptOn) {
+        return mixedPromptOn ? STYLES[0].prompt : GENERAL_PROMPT_PLAIN;
     }
 }
