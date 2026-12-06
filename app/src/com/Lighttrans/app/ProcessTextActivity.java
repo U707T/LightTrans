@@ -138,7 +138,7 @@ public class ProcessTextActivity extends Activity {
                 });
             }
         });
-        // 从分享（只读）进入时「替换原文」隐藏，并在按钮行原地说明原因
+        // 只读入口（分享进入 / 宿主只读选区）的「替换原文」隐藏，并在按钮行原地说明原因
         TextView tvReadOnlyHint = (TextView) findViewById(R.id.tvReadOnlyHint);
         if (readOnly && tvReadOnlyHint != null) tvReadOnlyHint.setVisibility(View.VISIBLE);
         btnReplace.setVisibility(readOnly ? View.GONE : View.VISIBLE);
@@ -414,7 +414,8 @@ public class ProcessTextActivity extends Activity {
 
     /** 按“流式开关”发请求；提示词按“这个引擎自己的风格”解析。返回的句柄用于取消。 */
     private TranslateClient.Cancel startTranslate(final Engine e, final TranslateClient.StreamCallback sink) {
-        String prompt = Prompts.buildPrompt(e.style, e.customPrompt, store.targetLang());
+        String prompt = Prompts.buildPrompt(e.style, e.customPrompt, store.targetLang(),
+                store.mixedPromptOn());
         TranslateClient.Cancel c;
         if (store.streamOn()) {
             c = TranslateClient.translateStreamAsync(e, prompt, source, TranslateClient.TIMEOUT_SEC, sink);
@@ -561,6 +562,10 @@ public class ProcessTextActivity extends Activity {
                     if (at >= 0) {
                         lastTriggeredPos = at; // 抑制 onItemSelected 触发的重译
                         spEngine.setSelection(at);
+                        // 抑制了 onItemSelected，思考/风格控件得手动同步到新引擎，
+                        // 否则下拉框已经是新引擎、两个控件还显示旧引擎的值。
+                        updateThinkLabel();
+                        syncStyleSpinner();
                     }
                     toast("已设为默认引擎：「" + e.name + "」");
                 }
@@ -750,8 +755,9 @@ public class ProcessTextActivity extends Activity {
             if (error != null) batch.fail++;
             // 块头补上实际耗时（失败也标，便于判断是超时还是秒拒）
             head.setText(head.getText() + "  ·  " + secs(System.currentTimeMillis() - start));
-            // 这一块结束后才允许「用这条」（没有译文就只留「设为默认」可用）
-            boolean adoptable = res.text.length() > 0;
+            // 只有成功且内容非空的块才能采纳：失败时 ans 可能是半截译文，
+            // 回填后看不出“不完整”，比没有结果更危险。
+            boolean adoptable = error == null && res.text.length() > 0;
             btnUse.setEnabled(adoptable);
             btnUse.setAlpha(adoptable ? 1f : 0.45f);
             btnDefault.setEnabled(true);
