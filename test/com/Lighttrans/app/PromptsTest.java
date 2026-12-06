@@ -48,6 +48,13 @@ public final class PromptsTest {
         check("自定义占位符替换", cp2.contains("翻译成English"));
         check("自定义不重复追加", cp2.indexOf("目标语言：") < 0);
 
+        // 7. 中英混排：混排时只翻非目标语言片段，整段才是目标语言才原样输出
+        check("通用风格有混排规则", auto.contains("混排"));
+        check("混排保留已是目标语言的片段", auto.contains("已经是中文的部分原样保留"));
+        check("混排不再整段照抄", auto.contains("不要整段照抄"));
+        check("混排规则同样替换目标语言", !Prompts.buildPrompt(general, "", "ja").contains("{目标语言}"));
+        check("整段已是目标语言仍原样输出", auto.contains("如果原文整段已经是中文"));
+
         System.out.println();
         System.out.println(failed == 0
                 ? "全部通过：" + passed + " 项"
